@@ -29,23 +29,31 @@ describe('platform-push-campaign.util', () => {
         fcmAudience: 'courier',
       });
     });
+
+    it('mappe PARTNER → PARTNER + partner', () => {
+      expect(mapPlatformPushCampaignAudience('PARTNER')).toEqual({
+        userType: UserTypeEnum.PARTNER,
+        fcmAudience: 'partner',
+      });
+    });
   });
 
   describe('normalizePlatformPushCampaignAudiences', () => {
-    it('déduplique, upper-case et ordonne CUSTOMER → VENDOR → COURIER', () => {
+    it('déduplique, upper-case et ordonne CUSTOMER → VENDOR → COURIER → PARTNER', () => {
       expect(
         normalizePlatformPushCampaignAudiences([
+          'partner',
           'courier',
           'CUSTOMER',
           'VENDOR',
           'CUSTOMER',
           'admin',
         ]),
-      ).toEqual(['CUSTOMER', 'VENDOR', 'COURIER']);
+      ).toEqual(['CUSTOMER', 'VENDOR', 'COURIER', 'PARTNER']);
     });
 
     it('retourne [] si aucune audience valide', () => {
-      expect(normalizePlatformPushCampaignAudiences(['PARTNER', ''])).toEqual(
+      expect(normalizePlatformPushCampaignAudiences(['ADMIN', ''])).toEqual(
         [],
       );
     });
@@ -54,8 +62,17 @@ describe('platform-push-campaign.util', () => {
   describe('userTypesForPlatformPushAudiences', () => {
     it('produit le filtre $in Mongo sans doublon', () => {
       expect(
-        userTypesForPlatformPushAudiences(['CUSTOMER', 'COURIER', 'CUSTOMER']),
-      ).toEqual([UserTypeEnum.USER, UserTypeEnum.DELIVERY]);
+        userTypesForPlatformPushAudiences([
+          'CUSTOMER',
+          'COURIER',
+          'PARTNER',
+          'CUSTOMER',
+        ]),
+      ).toEqual([
+        UserTypeEnum.USER,
+        UserTypeEnum.DELIVERY,
+        UserTypeEnum.PARTNER,
+      ]);
     });
   });
 

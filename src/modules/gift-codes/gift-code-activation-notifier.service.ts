@@ -13,8 +13,9 @@ import {
   GiftCodeDiscountTypeEnum,
   GiftCodeModel,
 } from '@schemas/gift_code.schema';
-import { UserModel, UserTypeEnum } from '@schemas/user.schema';
+import { UserModel } from '@schemas/user.schema';
 import { Model, Types } from 'mongoose';
+import { giftCodeActivationRecipientTypeFilter } from './gift-code-activation-recipients.util';
 
 const USER_BATCH_SIZE = 100;
 const USER_PARALLEL = 10;
@@ -213,8 +214,9 @@ export class GiftCodeActivationNotifierService {
   }
 
   private async listCustomerRecipients(): Promise<RecipientRow[]> {
+    // Gift codes → tous les comptes (hors ADMIN) ; les campagnes filtrées séparément.
     const docs = await this.userModel
-      .find({ type: UserTypeEnum.USER })
+      .find(giftCodeActivationRecipientTypeFilter())
       .select('_id email fullName')
       .limit(MAX_USERS)
       .lean()

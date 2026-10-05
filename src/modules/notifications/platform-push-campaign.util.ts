@@ -5,20 +5,23 @@ export const PLATFORM_PUSH_CAMPAIGN_AUDIENCES = [
   'CUSTOMER',
   'VENDOR',
   'COURIER',
+  'PARTNER',
 ] as const;
 
 export type PlatformPushCampaignAudience =
   (typeof PLATFORM_PUSH_CAMPAIGN_AUDIENCES)[number];
 
-/** Valeur `data.audience` FCM (mobile : switch mode léger). */
+/** Valeur `data.audience` FCM (mobile : switch mode léger si connu). */
 export type PlatformPushCampaignFcmAudience =
   | 'customer'
   | 'vendor'
-  | 'courier';
+  | 'courier'
+  | 'partner';
 
 /**
  * Mappe une audience campagne → type Mongo User + tag FCM.
  * CUSTOMER → USER (enum historique client) ; COURIER → DELIVERY.
+ * PARTNER : type PARTNER ; FCM `partner` (mobile ignore = ouvre l’app, pas de rebuild).
  */
 export function mapPlatformPushCampaignAudience(
   audience: PlatformPushCampaignAudience,
@@ -28,6 +31,8 @@ export function mapPlatformPushCampaignAudience(
       return { userType: UserTypeEnum.VENDOR, fcmAudience: 'vendor' };
     case 'COURIER':
       return { userType: UserTypeEnum.DELIVERY, fcmAudience: 'courier' };
+    case 'PARTNER':
+      return { userType: UserTypeEnum.PARTNER, fcmAudience: 'partner' };
     case 'CUSTOMER':
     default:
       return { userType: UserTypeEnum.USER, fcmAudience: 'customer' };
@@ -35,7 +40,8 @@ export function mapPlatformPushCampaignAudience(
 }
 
 /**
- * Déduplique + normalise les audiences (ordre stable CUSTOMER → VENDOR → COURIER).
+ * Déduplique + normalise les audiences
+ * (ordre stable CUSTOMER → VENDOR → COURIER → PARTNER).
  * Ignore les valeurs hors liste.
  */
 export function normalizePlatformPushCampaignAudiences(

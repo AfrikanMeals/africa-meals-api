@@ -43,7 +43,7 @@ export class PlatformPushCampaignModel extends Document {
   @Prop({ required: false, trim: true })
   imageUrl?: string;
 
-  /** CUSTOMER | VENDOR | COURIER (multi-select). */
+  /** CUSTOMER | VENDOR | COURIER | PARTNER (multi-select). */
   @Prop({ type: [String], required: true, default: [] })
   audiences: string[];
 
