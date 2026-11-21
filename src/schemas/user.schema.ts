@@ -262,6 +262,18 @@ export class UserModel extends BaseSchema {
   @Prop({ required: false, name: 'stripe_connect_account_id', trim: true })
   stripeConnectAccountId?: string;
 
+  /**
+   * Type d’entité Express choisi à la création (`company` | `individual`).
+   * Figé après `accounts.create` — utilisé pour prefill / status sans compte Stripe.
+   */
+  @Prop({
+    required: false,
+    name: 'stripe_connect_business_type',
+    trim: true,
+    enum: ['company', 'individual'],
+  })
+  stripeConnectBusinessType?: 'company' | 'individual';
+
   @Prop({
     required: false,
     name: 'stripe_connect_charges_enabled',

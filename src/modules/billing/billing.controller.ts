@@ -328,7 +328,10 @@ export class BillingController {
     )
     body: StripeConnectOnboardingLinkDto,
   ) {
-    return this._stripeConnect.createOnboardingLink(req.user as UserModel);
+    // businessType appliqué uniquement à la création Express (défaut company).
+    return this._stripeConnect.createOnboardingLink(req.user as UserModel, {
+      businessType: body?.businessType,
+    });
   }
 
   @Post('stripe/connect/dashboard-link')

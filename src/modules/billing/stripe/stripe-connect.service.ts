@@ -72,36 +72,38 @@ import {
   planMissingPayoutNumberAssignments,
   PLATFORM_PAYOUT_NUMBER_META_KEY,
 } from '@modules/billing/stripe/stripe-connect-payout-number.util';
+import {
+  normalizeStripeConnectBusinessType,
+  resolveConnectBusinessType,
+  STRIPE_CONNECT_BUSINESS_TYPE_COMPANY,
+  STRIPE_CONNECT_BUSINESS_TYPE_INDIVIDUAL,
+  type StripeConnectBusinessType,
+} from '@modules/billing/stripe/stripe-connect-business-type.util';
 import Stripe = require('stripe');
 
 type StripeClient = InstanceType<typeof Stripe>;
 
-/** Comptes vendeurs / partenaires société : entreprise. */
-const VENDOR_CONNECT_BUSINESS_TYPE = 'company' as const;
-/** Comptes livreurs / partenaires individu : particulier. */
-const DELIVERY_CONNECT_BUSINESS_TYPE = 'individual' as const;
+/** Alias locaux — même contrat que l’util (company / individual). */
+const VENDOR_CONNECT_BUSINESS_TYPE = STRIPE_CONNECT_BUSINESS_TYPE_COMPANY;
+const DELIVERY_CONNECT_BUSINESS_TYPE = STRIPE_CONNECT_BUSINESS_TYPE_INDIVIDUAL;
 
-type ConnectBusinessType =
-  | typeof VENDOR_CONNECT_BUSINESS_TYPE
-  | typeof DELIVERY_CONNECT_BUSINESS_TYPE;
+type ConnectBusinessType = StripeConnectBusinessType;
 
-/** Type Express Stripe selon rôle (+ fiche partenaire Individu/Société). */
-function resolveConnectBusinessType(
+/**
+ * Résout le type Express pour un user (+ fiche partenaire / préférence vendeur).
+ * Wrapper mince autour de l’util pur (conservé pour call-sites internes).
+ */
+function resolveConnectBusinessTypeForUser(
   user: UserModel,
   partnerAccountType?: string | null,
+  vendorPreferredBusinessType?: string | null,
 ): ConnectBusinessType {
-  if (user.type === UserTypeEnum.DELIVERY) {
-    return DELIVERY_CONNECT_BUSINESS_TYPE;
-  }
-  // Partner Individu → Express individual ; Société / défaut → company.
-  if (user.type === UserTypeEnum.PARTNER) {
-    const t = String(partnerAccountType ?? '')
-      .trim()
-      .toUpperCase();
-    if (t === 'INDIVIDUAL') return DELIVERY_CONNECT_BUSINESS_TYPE;
-    return VENDOR_CONNECT_BUSINESS_TYPE;
-  }
-  return VENDOR_CONNECT_BUSINESS_TYPE;
+  return resolveConnectBusinessType({
+    userType: user.type,
+    partnerAccountType,
+    vendorPreferredBusinessType,
+    persistedBusinessType: user.stripeConnectBusinessType,
+  });
 }
 
 /** Pays Stripe Connect — plateforme opère au Canada (évite CM/SN + numéros hors CA). */
@@ -480,12 +482,15 @@ function buildVendorPrefill(
   businessWebsiteUrl?: string,
   userAddress?: AddressModel | null,
   partnerProfile?: PartnerProfilePrefill | null,
+  /** Choix vendeur au create — ignoré si compte déjà existant (caller). */
+  vendorPreferredBusinessType?: string | null,
 ): ConnectPrefill {
   const isDelivery = user.type === UserTypeEnum.DELIVERY;
   const isPartner = user.type === UserTypeEnum.PARTNER;
-  const businessType = resolveConnectBusinessType(
+  const businessType = resolveConnectBusinessTypeForUser(
     user,
     partnerProfile?.accountType,
+    vendorPreferredBusinessType,
   );
   const partnerDisplay =
     String(partnerProfile?.companyName ?? '').trim() ||
@@ -928,6 +933,7 @@ export class StripeConnectService {
   private async clearStaleConnectAccount(
     userId: Types.ObjectId,
   ): Promise<void> {
+    // Reset aussi le type d’entité pour permettre un nouveau choix Entreprise/Particulier.
     await this.userModel
       .updateOne(
         { _id: userId },
@@ -940,6 +946,7 @@ export class StripeConnectService {
             stripeConnectDisabledReason: null,
             stripeConnectRequirementsDue: [],
             stripeConnectRequirementsPastDue: [],
+            stripeConnectBusinessType: null,
           },
         },
       )
@@ -1091,6 +1098,7 @@ export class StripeConnectService {
     store: (StoreModel & { address?: AddressModel }) | null,
     userAddress: AddressModel | null,
     partnerProfile?: PartnerProfilePrefill | null,
+    vendorPreferredBusinessType?: string | null,
   ): ConnectPrefill {
     return buildVendorPrefill(
       user,
@@ -1098,6 +1106,7 @@ export class StripeConnectService {
       this.resolveConnectBusinessWebsiteUrl(user, store),
       userAddress,
       partnerProfile,
+      vendorPreferredBusinessType,
     );
   }
 
@@ -1106,6 +1115,9 @@ export class StripeConnectService {
     account: StripeConnectAccountRecord,
   ): Promise<void> {
     const requirements = account.requirements;
+    // Persiste le type Stripe réel pour status / prefill sans retrieve.
+    const businessType =
+      normalizeStripeConnectBusinessType(account.business_type) ?? undefined;
     await this.userModel
       .updateOne(
         { _id: userId },
@@ -1119,6 +1131,7 @@ export class StripeConnectService {
               requirements?.disabled_reason?.trim() || null,
             stripeConnectRequirementsDue: requirements?.currently_due ?? [],
             stripeConnectRequirementsPastDue: requirements?.past_due ?? [],
+            ...(businessType ? { stripeConnectBusinessType: businessType } : {}),
           },
         },
       )
@@ -1265,7 +1278,7 @@ export class StripeConnectService {
     user?: UserModel,
   ): StripeConnectStatus {
     const defaultBusinessType = user
-      ? resolveConnectBusinessType(user)
+      ? resolveConnectBusinessTypeForUser(user)
       : VENDOR_CONNECT_BUSINESS_TYPE;
     if (!account) {
       return {
@@ -1517,9 +1530,13 @@ export class StripeConnectService {
     const doc = await this.userModel
       .findById(uid)
       .select(
-        'stripeConnectAccountId stripeConnectChargesEnabled stripeConnectPayoutsEnabled stripeConnectDetailsSubmitted stripeConnectDisabledReason stripeConnectRequirementsDue stripeConnectRequirementsPastDue email fullName phoneNumber',
+        'stripeConnectAccountId stripeConnectBusinessType stripeConnectChargesEnabled stripeConnectPayoutsEnabled stripeConnectDetailsSubmitted stripeConnectDisabledReason stripeConnectRequirementsDue stripeConnectRequirementsPastDue email fullName phoneNumber',
       )
       .exec();
+    // Preférence persistée pour status not_created (choix Entreprise/Particulier).
+    if (doc?.stripeConnectBusinessType) {
+      user.stripeConnectBusinessType = doc.stripeConnectBusinessType;
+    }
     const accountId = doc?.stripeConnectAccountId?.trim() || null;
     if (!accountId) {
       return this.statusFromAccount(null, user);
@@ -1558,9 +1575,11 @@ export class StripeConnectService {
   /**
    * Onboarding / update Express — **réutilise** `user.stripeConnectAccountId`
    * s’il existe (Partner · Livreur · Vendeur = même compte). Crée seulement si absent.
+   * `opts.businessType` (vendeur) n’est appliqué qu’à la **création** — type figé ensuite.
    */
   async createOnboardingLink(
     user: UserModel,
+    opts?: { businessType?: 'company' | 'individual' },
   ): Promise<{ url: string; accountId: string }> {
     this.assertConnectRecipient(user);
     const uid = this.userId(user);
@@ -1568,21 +1587,20 @@ export class StripeConnectService {
       await this.resolveConnectPrefillContext(user);
     const stripe = this.stripe();
     const { returnUrl, refreshUrl } = this.connectReturnUrls(user.type);
-    const prefill = this.buildPrefillForUser(
-      user,
-      store,
-      userAddress,
-      partnerProfile,
-    );
 
     // 1. Compte déjà lié → retrieve (pas de second Express par mode).
-    let accountId = (
-      await this.userModel
-        .findById(uid)
-        .select('stripeConnectAccountId')
-        .lean()
-        .exec()
-    )?.stripeConnectAccountId?.trim();
+    // Charge aussi le type persisté pour prefill si create après reset.
+    const userConnectDoc = await this.userModel
+      .findById(uid)
+      .select('stripeConnectAccountId stripeConnectBusinessType')
+      .lean()
+      .exec();
+    let accountId = userConnectDoc?.stripeConnectAccountId?.trim();
+    // Enrichit le user JWT avec la préférence persistée (souvent absente du token).
+    if (userConnectDoc?.stripeConnectBusinessType) {
+      user.stripeConnectBusinessType =
+        userConnectDoc.stripeConnectBusinessType;
+    }
 
     let account: StripeConnectAccountRecord | null = null;
 
@@ -1608,6 +1626,18 @@ export class StripeConnectService {
         account = null;
       }
     }
+
+    // Type vendeur : body seulement si aucun compte (Stripe ne change pas business_type).
+    const vendorPreferredForCreate = !accountId
+      ? opts?.businessType
+      : undefined;
+    const prefill = this.buildPrefillForUser(
+      user,
+      store,
+      userAddress,
+      partnerProfile,
+      vendorPreferredForCreate,
+    );
 
     if (!accountId) {
       try {
@@ -3058,6 +3088,8 @@ export class StripeConnectService {
         .exec();
     }
 
+    // Préférence effacée avec le compte — status « not_created » sans type figé.
+    user.stripeConnectBusinessType = undefined;
     this.pushConnectStatusRealtime(params.userId, {
       accountId: null,
       chargesEnabled: false,
@@ -3065,7 +3097,7 @@ export class StripeConnectService {
       detailsSubmitted: false,
       onboardingComplete: false,
       status: 'not_created',
-      businessType: resolveConnectBusinessType(user),
+      businessType: resolveConnectBusinessTypeForUser(user),
       country: null,
       defaultCurrency: null,
       requirementsDue: [],
