@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { StoreStatusEnum } from '@schemas/store.schema';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsNotEmpty,
@@ -10,7 +12,10 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { RegionTaxRuleDto } from '@modules/supported-countries/dto/region-taxes.dto';
 import { CreateStoreDto } from './store.dto';
 import { LOCATOR_EMBED_MAX_CHARS } from '../store-locator-embed.util';
 
@@ -82,6 +87,20 @@ export class AdminPatchVendorStoreDto extends CreateStoreDto {
   @IsString()
   @MaxLength(LOCATOR_EMBED_MAX_CHARS)
   locatorEmbedHtml?: string;
+}
+
+/** Remplacement des taxes boutique (admin) — liste vide = hériter région. */
+export class AdminVendorStoreTaxesUpdateDto {
+  @ApiProperty({
+    description:
+      'Règles taxe boutique. Non vide → remplace la région ; vide → hérite.',
+    type: [RegionTaxRuleDto],
+  })
+  @IsArray()
+  @ArrayMaxSize(40)
+  @ValidateNested({ each: true })
+  @Type(() => RegionTaxRuleDto)
+  taxes: RegionTaxRuleDto[];
 }
 
 /** Demande de corrections sur le dossier vendeur (statut REVISION). */

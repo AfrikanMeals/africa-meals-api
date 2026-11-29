@@ -21,6 +21,7 @@ import {
   VendorNotificationPricingSettingsModel,
   VendorNotificationPricingSettingsSchema,
 } from '@schemas/vendor-notification-pricing-settings.schema';
+import { StoreModel, StoreSchema } from '@schemas/store.schema';
 import { SupportedCountriesController } from './supported-countries.controller';
 import { SupportedCountriesService } from './supported-countries.service';
 import { RegionPricingService } from './region-pricing.service';
@@ -44,6 +45,8 @@ import { RegionPricingService } from './region-pricing.service';
         name: VendorNotificationPricingSettingsModel.name,
         schema: VendorNotificationPricingSettingsSchema,
       },
+      // Estimate taxes?storeId — lire store.taxes sans importer StoreModule (cycle).
+      { name: StoreModel.name, schema: StoreSchema },
     ]),
   ],
   controllers: [SupportedCountriesController],

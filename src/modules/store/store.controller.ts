@@ -75,6 +75,7 @@ import {
   AdminPatchVendorStoreDto,
   AdminVendorRequestRevisionDto,
   AdminVendorStoreStatusDto,
+  AdminVendorStoreTaxesUpdateDto,
 } from './dto/admin-vendor-store.dto';
 import {
   AdjustVendorCommissionCatalogPricesDto,
@@ -357,6 +358,35 @@ export class StoreController {
     @Req() req: Request,
   ) {
     return this._storeService.updateVendorStoreForAdmin(
+      storeId,
+      req.user as UserModel,
+      body,
+    );
+  }
+
+  /** Taxes boutique (override) — admin vendeurs. Liste vide = hérite région. */
+  @Get('admin/vendors/:storeId/taxes')
+  @UseGuards(JwtGuard)
+  async getAdminVendorStoreTaxes(
+    @Param('storeId') storeId: string,
+    @Req() req: Request,
+  ) {
+    return this._storeService.getVendorStoreTaxesForAdmin(
+      storeId,
+      req.user as UserModel,
+    );
+  }
+
+  /** Remplace les taxes boutique — admin vendeurs. */
+  @Put('admin/vendors/:storeId/taxes')
+  @UseGuards(JwtGuard)
+  async putAdminVendorStoreTaxes(
+    @Param('storeId') storeId: string,
+    @Body(new ValidationPipe({ transform: true, whitelist: true }))
+    body: AdminVendorStoreTaxesUpdateDto,
+    @Req() req: Request,
+  ) {
+    return this._storeService.saveVendorStoreTaxesForAdmin(
       storeId,
       req.user as UserModel,
       body,

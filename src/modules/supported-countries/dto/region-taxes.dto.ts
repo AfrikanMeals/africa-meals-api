@@ -66,12 +66,27 @@ export class AdminRegionTaxesUpdateDto {
 }
 
 export class RegionTaxEstimateQueryDto {
-  @ApiProperty({ example: 'CA' })
+  @ApiPropertyOptional({
+    example: 'CA',
+    description: 'Pays ISO2 — requis si `storeId` absent.',
+  })
+  @IsOptional()
   @IsString()
   @Trim()
   @Length(2, 2)
   @Matches(/^[A-Z]{2}$/i)
-  countryCode: string;
+  countryCode?: string;
+
+  @ApiPropertyOptional({
+    example: '507f1f77bcf86cd799439011',
+    description:
+      'Boutique : applique `store.taxes` si non vide, sinon taxes du pays boutique.',
+  })
+  @IsOptional()
+  @IsString()
+  @Trim()
+  @Matches(/^[a-fA-F0-9]{24}$/, { message: 'invalid_store_id' })
+  storeId?: string;
 
   @ApiProperty({ example: 100 })
   @Type(() => Number)

@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { UserModel } from '@schemas/user.schema';
 import { SupportedCountryModel } from '@schemas/supported-country.schema';
@@ -6,8 +11,9 @@ import {
   PlatformRegionSettingsDocument,
   PlatformRegionSettingsModel,
 } from '@schemas/platform-region-settings.schema';
+import { StoreModel } from '@schemas/store.schema';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { CreateStoreDto } from '@modules/store/dto/store.dto';
 import {
   type RegionTaxBreakdown,
@@ -16,7 +22,9 @@ import {
 } from './region-tax.constants';
 import {
   computeRegionTaxBreakdown,
+  extractStoreTaxRules,
   normalizeRegionTaxRules,
+  resolveStoreTaxCountryCode,
   resolveTaxCountryCode,
 } from './region-tax.util';
 import {
@@ -124,6 +132,9 @@ export class SupportedCountriesService implements OnModuleInit {
 
   @InjectModel(PlatformRegionSettingsModel.name)
   private readonly _regionSettings: Model<PlatformRegionSettingsDocument>;
+
+  @InjectModel(StoreModel.name)
+  private readonly _storeModel: Model<StoreModel>;
 
   private _mobileRegionCheckCache: {
     at: number;
@@ -535,12 +546,14 @@ export class SupportedCountriesService implements OnModuleInit {
    * Taxes pour un module.
    * Défaut checkout : 0 % si région inactive (`getTaxRulesForCountry`).
    * `allowInactiveRegion` : simulateur admin — appliquer les règles même si inactive.
+   * `rulesOverride` non vide : remplace les règles pays (taxes boutique).
    */
   async computeTaxesForModule(args: {
     countryCode: string;
     baseAmount: number;
     module: RegionTaxModule;
     allowInactiveRegion?: boolean;
+    rulesOverride?: RegionTaxRule[] | null;
   }): Promise<RegionTaxBreakdown> {
     const countryCode = resolveTaxCountryCode([args.countryCode]);
     const baseAmount = Math.max(0, Number(args.baseAmount) || 0);
@@ -552,6 +565,16 @@ export class SupportedCountriesService implements OnModuleInit {
         lines: [],
         taxTotal: 0,
       };
+    }
+    // Override boutique : ne pas charger les taxes pays.
+    const override = normalizeRegionTaxRules(args.rulesOverride ?? []);
+    if (override.length > 0) {
+      return computeRegionTaxBreakdown({
+        countryCode,
+        baseAmount,
+        module: args.module,
+        rules: override,
+      });
     }
     // Simulateur : lire taxes configurées hors filtre active:true.
     const rules = args.allowInactiveRegion
@@ -571,6 +594,77 @@ export class SupportedCountriesService implements OnModuleInit {
       baseAmount,
       module: args.module,
       rules,
+    });
+  }
+
+  /**
+   * Taxes checkout pour une boutique : `store.taxes` non vide remplace la région.
+   * `countryCode` optionnel — sinon `resolveStoreTaxCountryCode(store)`.
+   */
+  async computeTaxesForStore(args: {
+    store: unknown;
+    baseAmount: number;
+    module: RegionTaxModule;
+    countryCode?: string | null;
+    allowInactiveRegion?: boolean;
+  }): Promise<RegionTaxBreakdown> {
+    const storeTaxes = extractStoreTaxRules(args.store);
+    const countryCode =
+      resolveTaxCountryCode([
+        args.countryCode,
+        resolveStoreTaxCountryCode(args.store),
+      ]) || '';
+    // Contrat 2A : non vide → override ; vide → getTaxRulesForCountry dans computeTaxesForModule.
+    return this.computeTaxesForModule({
+      countryCode,
+      baseAmount: args.baseAmount,
+      module: args.module,
+      allowInactiveRegion: args.allowInactiveRegion,
+      rulesOverride: storeTaxes.length > 0 ? storeTaxes : undefined,
+    });
+  }
+
+  /**
+   * Estimate public : `storeId` charge la boutique (taxes override + pays) ;
+   * sinon `countryCode` seul (comportement historique).
+   */
+  async estimateTaxes(args: {
+    countryCode?: string | null;
+    storeId?: string | null;
+    baseAmount: number;
+    module: RegionTaxModule;
+  }): Promise<RegionTaxBreakdown> {
+    const storeId = String(args.storeId ?? '').trim();
+    if (storeId) {
+      if (!Types.ObjectId.isValid(storeId)) {
+        throw new BadRequestException('invalid_store_id');
+      }
+      const store = await this._storeModel
+        .findById(storeId)
+        .select('region phoneNumber currency taxes address')
+        .populate({ path: 'address', select: 'countryCode' })
+        .lean()
+        .exec();
+      if (!store) {
+        throw new NotFoundException('store_not_found');
+      }
+      return this.computeTaxesForStore({
+        store,
+        baseAmount: args.baseAmount,
+        module: args.module,
+        countryCode: args.countryCode,
+      });
+    }
+    const countryCode = String(args.countryCode ?? '')
+      .trim()
+      .toUpperCase();
+    if (!/^[A-Z]{2}$/.test(countryCode)) {
+      throw new BadRequestException('country_code_required');
+    }
+    return this.computeTaxesForModule({
+      countryCode,
+      baseAmount: args.baseAmount,
+      module: args.module,
     });
   }
 

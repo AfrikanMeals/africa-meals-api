@@ -22,6 +22,10 @@ import {
 import { StripeConnectService } from './stripe-connect.service';
 import { StripeConnectTransferService } from './stripe-connect-transfer.service';
 import { StripeDeferredCaptureService } from './stripe-deferred-capture.service';
+import {
+  isDeferredPreOrderCheckoutEnabled,
+  PRE_ORDER_PAYMENT_REQUIRED_CODE,
+} from './pre-order-deferred-checkout.util';
 import { scaleStorePayoutMinorToPaymentShare } from './stripe-processing-fee.util';
 import { OrdersService } from '@modules/orders/orders.service';
 import { giftOrderStripeMetadataChunk } from '@modules/orders/gift-order.util';
@@ -1011,7 +1015,9 @@ export class StripeGroupedCheckoutService {
       args.store,
       args.addressId,
     );
-    const breakdown = await this.supportedCountries.computeTaxesForModule({
+    // Taxes boutique (store.taxes) remplacent la région si non vides.
+    const breakdown = await this.supportedCountries.computeTaxesForStore({
+      store: args.store,
       countryCode,
       baseAmount: subtotalCad,
       module: 'order',
@@ -3678,7 +3684,9 @@ export class StripeGroupedCheckoutService {
         g.store,
         dto.addressId?.trim(),
       );
-      const taxBreakdown = await this.supportedCountries.computeTaxesForModule({
+      // Pay-on-pickup : même résolution boutique → région que le checkout Stripe.
+      const taxBreakdown = await this.supportedCountries.computeTaxesForStore({
+        store: g.store,
         countryCode: taxCountryCode,
         baseAmount: subtotalBeforeTax,
         module: 'order',
@@ -3828,12 +3836,18 @@ export class StripeGroupedCheckoutService {
   }
 
   /**
-   * Pré-commande sans paiement immédiat — statut `created`, le client paiera plus tard.
+   * Ancien parcours « réserver sans payer » — rejeté : paiement obligatoire au checkout.
+   * Les pré-commandes déjà créées restent payables via checkout groupé / payment-intent.
    */
   async createDeferredPreOrderCheckout(
     user: UserModel,
     dto: GroupedStripeCheckoutDto,
   ): Promise<{ orderIds: string[] }> {
+    // Fix: plus de création de pré-commande impayée (gate globale).
+    if (!isDeferredPreOrderCheckoutEnabled()) {
+      throw new ForbiddenException(PRE_ORDER_PAYMENT_REQUIRED_CODE);
+    }
+
     const preOrderByStoreId = dto.preOrderByStoreId ?? {};
     if (!Object.keys(preOrderByStoreId).length) {
       throw new BadRequestException('pre_order_metadata_required');

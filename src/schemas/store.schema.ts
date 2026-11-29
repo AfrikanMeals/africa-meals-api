@@ -3,6 +3,10 @@ import { PartnerBadgeCode } from '@common/partner-badges/partner-badge.constants
 import { Schema as MongooseSchema } from 'mongoose';
 import { AddressModel } from './address.schema';
 import { BaseSchema } from './base.schema';
+import {
+  RegionTaxRuleModel,
+  RegionTaxRuleSchema,
+} from './supported-country.schema';
 import type { StoreRatingModel } from './store_rating.schema';
 import type { UserModel } from './user.schema';
 
@@ -97,6 +101,13 @@ export class StoreModel extends BaseSchema {
   /** Pays ISO enregistré à l’onboarding (taxes, devise) — distinct de l’adresse physique. */
   @Prop({ required: false, name: 'region', type: String })
   region?: string;
+
+  /**
+   * Override taxes boutique (admin). Non vide → remplace 100 % `supported_countries.taxes`.
+   * Vide / absent → hérite de la région (`stores.region`).
+   */
+  @Prop({ type: [RegionTaxRuleSchema], default: [], name: 'taxes' })
+  taxes?: RegionTaxRuleModel[];
 
   @Prop({ required: false, name: 'profile_image' })
   profileImage?: string;

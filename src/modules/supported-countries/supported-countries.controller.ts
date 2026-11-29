@@ -52,18 +52,22 @@ export class SupportedCountriesController {
     return this._supportedCountries.getPublicRegionSettings();
   }
 
-  /** Estimation taxes (panier, abonnement, etc.) — pays actif requis, sinon 0 %. */
+  /**
+   * Estimation taxes (panier, abonnement, etc.).
+   * `storeId` : applique override boutique si présent, sinon taxes pays boutique.
+   * Sans `storeId` : `countryCode` requis (pays actif, sinon 0 %).
+   */
   @Get('taxes/estimate')
   async estimateTaxes(
     @Query(new ValidationPipe({ transform: true, whitelist: true }))
     query: RegionTaxEstimateQueryDto,
   ) {
-    const breakdown = await this._supportedCountries.computeTaxesForModule({
+    return this._supportedCountries.estimateTaxes({
       countryCode: query.countryCode,
+      storeId: query.storeId,
       baseAmount: query.amount,
       module: query.module as RegionTaxModule,
     });
-    return breakdown;
   }
 
   @Get('admin/all')

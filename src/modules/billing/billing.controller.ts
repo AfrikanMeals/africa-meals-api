@@ -196,7 +196,7 @@ export class BillingController {
   @UseGuards(JwtGuard)
   @ApiOperation({
     summary:
-      'Crée une pré-commande planifiée sans paiement immédiat (statut created).',
+      'Legacy : réservation sans paiement — rejeté (`pre_order_payment_required`). Utiliser le checkout Stripe groupé.',
   })
   async preOrderCheckout(
     @Req() req: Request,

@@ -105,7 +105,12 @@ import {
   normalizeDefaultPickupPayOnPickupFlag,
 } from './store-pickup-pay-flags.util';
 import { VendorInvitationDto } from './dto/vendor-invitation.dto';
-import { AdminPatchVendorStoreDto } from './dto/admin-vendor-store.dto';
+import {
+  AdminPatchVendorStoreDto,
+  AdminVendorStoreTaxesUpdateDto,
+} from './dto/admin-vendor-store.dto';
+import { normalizeRegionTaxRules } from '@modules/supported-countries/region-tax.util';
+import type { RegionTaxRule } from '@modules/supported-countries/region-tax.constants';
 import {
   buildLocatorAdminHtml,
   parseLocatorEmbed,
@@ -4693,6 +4698,8 @@ export class StoreService {
       region: String(doc.region ?? addr?.countryCode ?? '')
         .trim()
         .toUpperCase(),
+      // Echo taxes boutique pour le formulaire admin (override ou []).
+      taxes: normalizeRegionTaxRules(doc.taxes),
       supportsShipping: !!doc.supportsShipping,
       acceptsOrders: doc.acceptsOrders !== false,
       tradingOverride: normalizeTradingOverride(
@@ -4821,6 +4828,59 @@ export class StoreService {
           }
         : null,
       auditEvents: audit.items,
+    };
+  }
+
+  /** Taxes boutique (override admin) — liste vide = hérite région. */
+  async getVendorStoreTaxesForAdmin(
+    storeId: string,
+    admin: UserModel,
+  ): Promise<{ storeId: string; region: string; taxes: RegionTaxRule[] }> {
+    await this._assertAdminVendorPermission(admin);
+    if (!Types.ObjectId.isValid(storeId)) {
+      throw new BadRequestException('invalid_store_id');
+    }
+    const doc = await this._storeModel
+      .findById(storeId)
+      .select('region taxes')
+      .lean()
+      .exec();
+    if (!doc) {
+      throw new NotFoundException('store_not_found');
+    }
+    const row = doc as Record<string, unknown>;
+    return {
+      storeId,
+      region: String(row.region ?? '')
+        .trim()
+        .toUpperCase(),
+      taxes: normalizeRegionTaxRules(row.taxes),
+    };
+  }
+
+  /** Remplace `store.taxes` (admin). `[]` → hériter taxes région. */
+  async saveVendorStoreTaxesForAdmin(
+    storeId: string,
+    admin: UserModel,
+    body: AdminVendorStoreTaxesUpdateDto,
+  ): Promise<{ storeId: string; region: string; taxes: RegionTaxRule[] }> {
+    await this._assertAdminVendorPermission(admin);
+    if (!Types.ObjectId.isValid(storeId)) {
+      throw new BadRequestException('invalid_store_id');
+    }
+    const store = await this._storeModel.findById(storeId).exec();
+    if (!store) {
+      throw new NotFoundException('store_not_found');
+    }
+    const normalized = normalizeRegionTaxRules(body.taxes ?? []);
+    store.taxes = normalized as StoreModel['taxes'];
+    await store.save();
+    return {
+      storeId,
+      region: String(store.region ?? '')
+        .trim()
+        .toUpperCase(),
+      taxes: normalized,
     };
   }
 

@@ -56,6 +56,27 @@ export function roundTaxMoney(amount: number): number {
   return Math.round(amount * 100 + Number.EPSILON) / 100;
 }
 
+/**
+ * Taxes effectives checkout : règles boutique non vides remplacent 100 % la région.
+ * Liste boutique vide / absente → fallback `regionTaxes` (pas d’exonération implicite).
+ */
+export function resolveEffectiveTaxRules(args: {
+  storeTaxes?: RegionTaxRule[] | null;
+  regionTaxes: RegionTaxRule[];
+}): RegionTaxRule[] {
+  const storeRules = normalizeRegionTaxRules(args.storeTaxes ?? []);
+  if (storeRules.length > 0) return storeRules;
+  return normalizeRegionTaxRules(args.regionTaxes ?? []);
+}
+
+/** Extrait et normalise `store.taxes` (override admin boutique). */
+export function extractStoreTaxRules(store: unknown): RegionTaxRule[] {
+  if (!store || typeof store !== 'object') return [];
+  return normalizeRegionTaxRules(
+    (store as Record<string, unknown>).taxes ?? [],
+  );
+}
+
 export function computeRegionTaxBreakdown(args: {
   countryCode: string;
   baseAmount: number;

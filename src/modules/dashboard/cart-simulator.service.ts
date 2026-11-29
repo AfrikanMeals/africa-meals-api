@@ -152,7 +152,8 @@ export class CartSimulatorService {
       .findById(storeId)
       .populate({ path: 'address', select: 'location countryCode' })
       .select(
-        'name region currency supportsShipping address commissionRetrieveStrategy',
+        // taxes : simulateur admin respecte l’override boutique.
+        'name region currency supportsShipping address commissionRetrieveStrategy taxes',
       )
       .lean()
       .exec();
@@ -437,7 +438,9 @@ export class CartSimulatorService {
     });
     // Base = articles après coupon + livraison (hors tip / frais transaction).
     const taxBaseDisplay = goodsAfterCouponDisplay + shippingDisplay;
-    const taxBreakdown = await this.supportedCountries.computeTaxesForModule({
+    // Override boutique prioritaire ; sinon taxes région (y compris inactive).
+    const taxBreakdown = await this.supportedCountries.computeTaxesForStore({
+      store,
       countryCode: taxCountry,
       baseAmount: taxBaseDisplay,
       module: 'order',

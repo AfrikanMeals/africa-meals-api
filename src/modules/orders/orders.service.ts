@@ -2358,7 +2358,8 @@ export class OrdersService {
       const storePop = await this._storeModel
         .findById(o.store)
         .populate('address', 'countryCode')
-        .select('region phoneNumber currency address')
+        // taxes : override boutique pour le fallback markOrderPaidWithShipping.
+        .select('region phoneNumber currency address taxes')
         .lean()
         .exec();
       const storeCc = resolveStoreTaxCountryCode(storePop);
@@ -2384,7 +2385,8 @@ export class OrdersService {
           (customer as UserModel & { appCountryCode?: string })
             ?.appCountryCode,
         ]) || 'CA';
-      const breakdown = await this._supportedCountries.computeTaxesForModule({
+      const breakdown = await this._supportedCountries.computeTaxesForStore({
+        store: storePop,
         countryCode: cc,
         baseAmount: subtotalBeforeTax,
         module: 'order',
