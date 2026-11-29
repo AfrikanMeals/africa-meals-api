@@ -447,10 +447,14 @@ export class SearchService {
     return storeArticlesAvailabilityPipelineStages(regionTimezoneMap);
   }
 
-  /** Filtre rayon + champ `distanceKm` (lookup adresse boutique). */
+  /**
+   * Distance produit + flag `outOfRange` (pas d’exclusion hard).
+   * Hors rayon reste listé — tri proximité d’abord, badge client.
+   */
   private _productGeoDistanceStages(args: SearchDto): PipelineStage[] {
     if (!this._hasSearchGeo(args)) {
-      return [{ $addFields: { distanceKm: null } }];
+      // Sans GPS : pas de distance ni de badge hors rayon.
+      return [{ $addFields: { distanceKm: null, outOfRange: false } }];
     }
     const uLat = args.latitude as number;
     const uLon = args.longitude as number;
@@ -507,12 +511,14 @@ export class SearchService {
           distanceKm: this._haversineKmExpr(uLat, uLon),
         },
       },
+      // Flag soft : distanceKm > rayon → outOfRange (toujours listé).
       {
-        $match: {
-          $expr: {
-            $or: [
+        $addFields: {
+          outOfRange: {
+            $cond: [
               { $eq: ['$distanceKm', null] },
-              { $lte: ['$distanceKm', maxKm] },
+              false,
+              { $gt: ['$distanceKm', maxKm] },
             ],
           },
         },
@@ -520,7 +526,7 @@ export class SearchService {
     ];
   }
 
-  /** Avant facet boutiques : coords + distance + filtre rayon + tri menu du jour (nombre de plats du jour). */
+  /** Avant facet boutiques : coords + distance + outOfRange + menu du jour. */
   private async _storeDistanceAndMenuStages(
     args: SearchDto,
     region: string,
@@ -638,18 +644,20 @@ export class SearchService {
           distanceKm: this._haversineKmExpr(uLat, uLon),
         },
       });
+      // Soft flag : hors rayon listé, triés après les proches.
       stages.push({
-        $match: {
-          $expr: {
-            $or: [
+        $addFields: {
+          outOfRange: {
+            $cond: [
               { $eq: ['$distanceKm', null] },
-              { $lte: ['$distanceKm', maxKm] },
+              false,
+              { $gt: ['$distanceKm', maxKm] },
             ],
           },
         },
       });
     } else {
-      stages.push({ $addFields: { distanceKm: null } });
+      stages.push({ $addFields: { distanceKm: null, outOfRange: false } });
     }
 
     return stages;
@@ -660,7 +668,9 @@ export class SearchService {
     switch (args.sortBy) {
       case SortBy.DISTANCE:
         if (this._hasSearchGeo(args)) {
+          // Dans le rayon d’abord (outOfRange false), puis distance.
           return {
+            outOfRange: 1,
             distanceKm: dir,
             __onDailyMenu: -1,
             createdAt: -1,
@@ -686,7 +696,9 @@ export class SearchService {
     switch (args.sortBy) {
       case SortBy.DISTANCE:
         if (this._hasSearchGeo(args)) {
+          // Dans le rayon d’abord, puis distance croissante.
           return {
+            outOfRange: 1,
             distanceKm: dir,
             __todayMenuCount: -1,
             createdAt: -1,
@@ -1027,6 +1039,8 @@ export class SearchService {
             },
           },
           distanceKm: { $ifNull: ['$distanceKm', null] },
+          // Soft flag hors rayon (catalogue : visible + badge client).
+          outOfRange: { $ifNull: ['$outOfRange', false] },
           dailyMenuToday: {
             $cond: [
               { $eq: ['$__onDailyMenu', true] },
@@ -1470,6 +1484,11 @@ export class SearchService {
             ...this._productLeanEnrichmentStages(),
           ] as any[],
           total: [{ $count: 'n' }],
+          // Compte dans le rayon seulement (hors-rayon listés mais n’empêchent pas le fallback).
+          nearbyInRange: [
+            { $match: { outOfRange: { $ne: true } } },
+            { $count: 'n' },
+          ],
         },
       },
     ];
@@ -1484,16 +1503,18 @@ export class SearchService {
       | {
           rows: { _id: Types.ObjectId }[];
           total: { n: number }[];
+          nearbyInRange: { n: number }[];
         }
       | undefined;
     const leanRows = (facet?.rows ?? []) as Record<string, unknown>[];
     const total = facet?.total?.[0]?.n ?? 0;
+    const nearbyInRange = facet?.nearbyInRange?.[0]?.n ?? 0;
 
     if (
       !discoveryPass &&
       shouldUseCatalogGeoDiscoveryFallback({
         geoActive,
-        nearbyTotal: total,
+        nearbyTotal: nearbyInRange,
       })
     ) {
       return this._filterProducts(args, user, region, {
@@ -1823,6 +1844,8 @@ export class SearchService {
       distRaw != null && Number.isFinite(Number(distRaw))
         ? Math.round(Number(distRaw) * 1000) / 1000
         : null;
+    // Flag posé par le pipeline geo (soft) — pas de re-dérivation locale.
+    const outOfRange = doc.outOfRange === true;
 
     return {
       _id: productIdStr,
@@ -1959,6 +1982,7 @@ export class SearchService {
             },
       dailyMenuToday,
       distanceKm,
+      outOfRange,
     };
   }
 
@@ -2686,6 +2710,9 @@ export class SearchService {
                 working_hours: 1,
                 workingHours: 1,
                 averageRating: 1,
+                // Distance + soft flag hors rayon (catalogue visible).
+                distanceKm: { $ifNull: ['$distanceKm', null] },
+                outOfRange: { $ifNull: ['$outOfRange', false] },
                 owner: {
                   $convert: {
                     input: '$owner',
@@ -2733,6 +2760,11 @@ export class SearchService {
             },
           ] as any[],
           total: [{ $count: 'n' }],
+          // Compte dans le rayon seulement (hors-rayon n’empêchent pas le fallback).
+          nearbyInRange: [
+            { $match: { outOfRange: { $ne: true } } },
+            { $count: 'n' },
+          ],
         },
       },
     ];
@@ -2747,16 +2779,18 @@ export class SearchService {
       | {
           rows: Record<string, unknown>[];
           total: { n: number }[];
+          nearbyInRange: { n: number }[];
         }
       | undefined;
     const rows = bucket?.rows ?? [];
     const total = bucket?.total?.[0]?.n ?? 0;
+    const nearbyInRange = bucket?.nearbyInRange?.[0]?.n ?? 0;
 
     if (
       !discoveryPass &&
       shouldUseCatalogGeoDiscoveryFallback({
         geoActive,
-        nearbyTotal: total,
+        nearbyTotal: nearbyInRange,
       })
     ) {
       return this._filterStores(args, user, region, {

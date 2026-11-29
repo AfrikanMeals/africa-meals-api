@@ -1,6 +1,7 @@
 import {
   CATALOG_GEO_DISCOVERY_CANDIDATE_LIMIT,
   catalogDiscoveryRankScore,
+  isCatalogOutOfRange,
   shouldUseCatalogGeoDiscoveryFallback,
 } from './catalog-geo-fallback.util';
 
@@ -30,6 +31,25 @@ describe('shouldUseCatalogGeoDiscoveryFallback', () => {
         nearbyTotal: 0,
       }),
     ).toBe(false);
+  });
+});
+
+describe('isCatalogOutOfRange', () => {
+  it('true si distance connue > rayon', () => {
+    expect(isCatalogOutOfRange(45, 30)).toBe(true);
+  });
+
+  it('false si dans le rayon ou égal', () => {
+    expect(isCatalogOutOfRange(12, 30)).toBe(false);
+    expect(isCatalogOutOfRange(30, 30)).toBe(false);
+  });
+
+  it('false si distance inconnue ou rayon invalide', () => {
+    expect(isCatalogOutOfRange(null, 30)).toBe(false);
+    expect(isCatalogOutOfRange(undefined, 30)).toBe(false);
+    expect(isCatalogOutOfRange(Number.NaN, 30)).toBe(false);
+    expect(isCatalogOutOfRange(50, 0)).toBe(false);
+    expect(isCatalogOutOfRange(50, Number.NaN)).toBe(false);
   });
 });
 
