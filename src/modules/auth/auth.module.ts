@@ -34,6 +34,7 @@ import { RedisSharedModule } from '../../common/redis/redis-shared.module';
 import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
 import { RefreshTokenStore } from './refresh-token.store';
 import { OtpLinkTokenStore } from './otp-link-token.store';
+import { ImpersonationTokenStore } from './impersonation-token.store';
 import { JwtSecretsBootstrapService } from './jwt-secrets-bootstrap.service';
 
 @Module({
@@ -53,6 +54,7 @@ import { JwtSecretsBootstrapService } from './jwt-secrets-bootstrap.service';
     AuthRateLimitGuard,
     RefreshTokenStore,
     OtpLinkTokenStore,
+    ImpersonationTokenStore,
     JwtSecretsBootstrapService,
     AccountDeletionCron,
   ],
@@ -94,6 +96,7 @@ import { JwtSecretsBootstrapService } from './jwt-secrets-bootstrap.service';
     JwtGuard,
     OptionalAuthGuard,
     AdminGuard,
+    ImpersonationTokenStore,
   ],
 })
 export class AuthModule {}

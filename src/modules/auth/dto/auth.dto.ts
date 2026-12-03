@@ -195,6 +195,15 @@ export class ResolveOtpLinkDto {
   token: string;
 }
 
+/** Échange jeton one-shot admin → session propriétaire boutique. */
+export class ExchangeImpersonationDto {
+  @ApiProperty()
+  @IsNotEmpty()
+  @IsString()
+  @Trim()
+  token: string;
+}
+
 /** Mise à jour du profil utilisateur (données personnelles) */
 export class UpdateProfileDto {
   @ApiPropertyOptional({ example: 'Jean Dupont' })

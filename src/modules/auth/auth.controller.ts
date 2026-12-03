@@ -47,6 +47,7 @@ import {
   RemoveFcmTokenDto,
   Resend2faLoginDto,
   ResetPasswordDto,
+  ExchangeImpersonationDto,
   ResolveOtpLinkDto,
   UpdateProfileDto,
   Verify2faLoginDto,
@@ -60,6 +61,10 @@ import {
 } from './profile-image-json.util';
 import { AuthRateLimit } from './decorators/auth-rate-limit.decorator';
 import { buildLoginRequestContext } from './login-notification/login-request-context.util';
+import {
+  JWT_IMPERSONATION_KEY,
+  type JwtImpersonationMeta,
+} from './strategies/jwt.strategy';
 
 @ApiTags('auth')
 @UseGuards(AuthRateLimitGuard)
@@ -285,6 +290,15 @@ export class AuthController {
     return this._authService.resolveOtpLink(args.token);
   }
 
+  /** Échange jeton one-shot → session propriétaire (mode support admin). */
+  @Post('impersonation/exchange')
+  @AuthRateLimit('otp')
+  async exchangeImpersonation(
+    @Body(ValidationPipe) args: ExchangeImpersonationDto,
+  ) {
+    return this._authService.exchangeImpersonationToken(args.token);
+  }
+
   @Get('me/rewards')
   @ApiBearerAuth('bearer')
   @UseGuards(JwtGuard)
@@ -308,7 +322,22 @@ export class AuthController {
       'function'
         ? (user as { toObject: () => Record<string, unknown> }).toObject()
         : { ...(user as unknown as Record<string, unknown>) };
-    return { ...plain, access, accountDeletionPending: deletionPending };
+    // Mode support : claims JWT non persistés (bannière portail business).
+    const impersonation = (
+      user as UserModel & { [JWT_IMPERSONATION_KEY]?: JwtImpersonationMeta }
+    )[JWT_IMPERSONATION_KEY];
+    return {
+      ...plain,
+      access,
+      accountDeletionPending: deletionPending,
+      impersonation: impersonation
+        ? {
+            active: true,
+            impersonatorId: impersonation.impersonatorId,
+            storeId: impersonation.storeId,
+          }
+        : null,
+    };
   }
 
   @Post('me/fcm-token')

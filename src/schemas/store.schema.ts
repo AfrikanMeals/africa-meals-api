@@ -157,6 +157,32 @@ export class StoreModel extends BaseSchema {
   mealPreOrderCatalogScope?: MealPreOrderCatalogScopeEnum;
 
   /**
+   * Jours de la semaine où la boutique accepte des précommandes.
+   * Si `enabled` est false / absent → pas de restriction (fallback horaires côté client).
+   * `dayOfWeek` : 0 = dimanche … 6 = samedi.
+   */
+  @Prop({
+    required: false,
+    name: 'meal_pre_order_weekday_availability',
+    type: {
+      enabled: { type: Boolean, default: false },
+      schedule: [
+        {
+          dayOfWeek: { type: Number, required: true, min: 0, max: 6 },
+          available: { type: Boolean, default: true },
+        },
+      ],
+    },
+  })
+  mealPreOrderWeekdayAvailability?: {
+    enabled?: boolean;
+    schedule?: Array<{
+      dayOfWeek: number;
+      available?: boolean;
+    }>;
+  };
+
+  /**
    * Autorise le paiement à la collecte pour les commandes à emporter (pickup).
    * Indépendant de la livraison (`supportsShipping`).
    */

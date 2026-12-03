@@ -68,6 +68,10 @@ import { randomUUID } from 'crypto';
 import { RefreshTokenStore } from './refresh-token.store';
 import { OtpLinkTokenStore } from './otp-link-token.store';
 import {
+  ImpersonationTokenStore,
+  type ImpersonationLinkPayload,
+} from './impersonation-token.store';
+import {
   issueOtpCode,
   isOtpExpired,
   verifyOtpCode,
@@ -82,10 +86,22 @@ import {
 } from './username.util';
 import { deriveSecurityOauthProviders } from './security-oauth-providers.util';
 
+/** Claims JWT d’une session support (admin → propriétaire boutique). */
+export type AuthImpersonationClaims = {
+  impersonatorId: string;
+  storeId: string;
+};
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly defaultRefreshExpiration = '30d';
+  /** TTL jeton one-shot d’échange impersonation (secondes). */
+  static readonly IMPERSONATION_LINK_TTL_SEC = 90;
+  /** Access token court pour session support. */
+  static readonly IMPERSONATION_ACCESS_EXPIRES = '45m';
+  /** Refresh borné pour session support (pas 30j). */
+  static readonly IMPERSONATION_REFRESH_EXPIRES = '2h';
   /**
    * Hash bcrypt pré-calculé pour comptes OAuth-only.
    * Évite ~50–150 ms de bcrypt(cost 12) à chaque première inscription sociale
@@ -152,6 +168,9 @@ export class AuthService {
 
   @Inject(OtpLinkTokenStore)
   private readonly _otpLinkTokenStore: OtpLinkTokenStore;
+
+  @Inject(ImpersonationTokenStore)
+  private readonly _impersonationTokenStore: ImpersonationTokenStore;
 
   private firebaseAuthApp(): App {
     if (!this._firebaseApp) {
@@ -1087,7 +1106,14 @@ export class AuthService {
       throw new UnauthorizedException('invalid_refresh_token');
     }
     const secret = this.getRefreshTokenSecret();
-    type RefreshPayload = { sub?: unknown; typ?: unknown; jti?: unknown };
+    type RefreshPayload = {
+      sub?: unknown;
+      typ?: unknown;
+      jti?: unknown;
+      imp?: unknown;
+      impersonatorId?: unknown;
+      impStoreId?: unknown;
+    };
     let payload: RefreshPayload;
     try {
       payload = (await this._jwtService.verifyAsync(refreshToken, {
@@ -1114,7 +1140,64 @@ export class AuthService {
         throw new UnauthorizedException('invalid_refresh_token');
       }
     }
-    return this.issueAuthTokens(user);
+    // Préserver le mode support au refresh (sinon la bannière disparaît).
+    const impersonatorId = String(payload?.impersonatorId ?? '').trim();
+    const storeId = String(payload?.impStoreId ?? '').trim();
+    const impersonation =
+      payload?.imp === true && impersonatorId && storeId
+        ? { impersonatorId, storeId }
+        : undefined;
+    return this.issueAuthTokens(user, { impersonation });
+  }
+
+  /**
+   * Émet un jeton one-shot pour ouvrir le portail business en session propriétaire.
+   * Appelé depuis StoreService après contrôles admin.vendors.
+   */
+  async issueImpersonationLinkToken(
+    payload: ImpersonationLinkPayload,
+  ): Promise<{ token: string; expiresInSec: number }> {
+    const expiresInSec = AuthService.IMPERSONATION_LINK_TTL_SEC;
+    const token = await this._impersonationTokenStore.issue(
+      payload,
+      expiresInSec,
+    );
+    return { token, expiresInSec };
+  }
+
+  /**
+   * Consomme le jeton one-shot et émet JWT owner + claims support.
+   * Retourne aussi storeId / noms pour setActiveStoreId côté client.
+   */
+  async exchangeImpersonationToken(tokenRaw: string): Promise<{
+    authToken: string;
+    refreshToken: string;
+    storeId: string;
+    storeName: string;
+    ownerFullName: string;
+    impersonatorId: string;
+  }> {
+    const consumed = await this._impersonationTokenStore.consume(tokenRaw);
+    if (!consumed) {
+      throw new UnauthorizedException('invalid_impersonation_token');
+    }
+    const owner = await this.findUserById(consumed.ownerUserId);
+    if (!owner || owner.type !== UserTypeEnum.VENDOR) {
+      throw new UnauthorizedException('invalid_impersonation_token');
+    }
+    const tokens = await this.issueAuthTokens(owner, {
+      impersonation: {
+        impersonatorId: consumed.adminUserId,
+        storeId: consumed.storeId,
+      },
+    });
+    return {
+      ...tokens,
+      storeId: consumed.storeId,
+      storeName: consumed.storeName,
+      ownerFullName: consumed.ownerFullName,
+      impersonatorId: consumed.adminUserId,
+    };
   }
 
   async checkAccount(args: CheckAccountDto) {
@@ -2142,6 +2225,7 @@ export class AuthService {
 
   private async issueAuthTokens(
     user: Pick<UserModel, '_id' | 'type'>,
+    options?: { impersonation?: AuthImpersonationClaims },
   ): Promise<{
     authToken: string;
     refreshToken: string;
@@ -2149,8 +2233,26 @@ export class AuthService {
     const userId = String(user._id);
     const accessJti = randomUUID();
     const refreshJti = randomUUID();
-    const refreshExpiresIn = this.getRefreshTokenExpiration();
-    const refreshTtlSec = parseJwtDurationToSeconds(refreshExpiresIn, 30 * 86_400);
+    const impersonation = options?.impersonation;
+    // Session support : TTL courts pour limiter la fenêtre d’accès admin.
+    const accessExpiresIn = impersonation
+      ? AuthService.IMPERSONATION_ACCESS_EXPIRES
+      : this.getAccessTokenExpiration();
+    const refreshExpiresIn = impersonation
+      ? AuthService.IMPERSONATION_REFRESH_EXPIRES
+      : this.getRefreshTokenExpiration();
+    const refreshTtlSec = parseJwtDurationToSeconds(
+      refreshExpiresIn,
+      impersonation ? 2 * 3600 : 30 * 86_400,
+    );
+
+    const impClaims = impersonation
+      ? {
+          imp: true as const,
+          impersonatorId: impersonation.impersonatorId,
+          impStoreId: impersonation.storeId,
+        }
+      : {};
 
     const authToken = this._jwtService.sign(
       {
@@ -2158,11 +2260,12 @@ export class AuthService {
         typ: 'access',
         type: user.type,
         jti: accessJti,
+        ...impClaims,
       },
-      { expiresIn: this.getAccessTokenExpiration() },
+      { expiresIn: accessExpiresIn },
     );
     const refreshToken = this._jwtService.sign(
-      { sub: userId, typ: 'refresh', jti: refreshJti },
+      { sub: userId, typ: 'refresh', jti: refreshJti, ...impClaims },
       {
         secret: this.getRefreshTokenSecret(),
         expiresIn: refreshExpiresIn,

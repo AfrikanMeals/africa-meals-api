@@ -84,6 +84,7 @@ import {
   PatchVendorCommissionStrategyDto,
   PatchVendorShippingZonesDto,
   PatchVendorWorkingHoursDto,
+  PatchVendorMealPreOrderWeekdayAvailabilityDto,
   PatchVendorTradingOverrideDto,
   StoreProfileImageJsonDto,
 } from './dto/store.dto';
@@ -480,6 +481,22 @@ export class StoreController {
     @Req() req: Request,
   ) {
     return this._storeService.syncVendorStripeConnectForAdmin(
+      storeId,
+      req.user as UserModel,
+    );
+  }
+
+  /**
+   * Mode support : jeton one-shot pour ouvrir le portail business
+   * en tant que propriétaire de la boutique.
+   */
+  @Post('admin/vendors/:storeId/impersonate')
+  @UseGuards(JwtGuard)
+  async impersonateVendorStore(
+    @Param('storeId') storeId: string,
+    @Req() req: Request,
+  ) {
+    return this._storeService.startVendorStoreImpersonationForAdmin(
       storeId,
       req.user as UserModel,
     );
@@ -1167,6 +1184,22 @@ export class StoreController {
     @Query('storeId') storeId?: string,
   ) {
     return this._storeService.updateVendorWorkingHours(
+      req.user as UserModel,
+      body,
+      storeId,
+    );
+  }
+
+  /** Jours de la semaine acceptant les précommandes (boutique ACTIVE ou dossier en cours). */
+  @Patch('vendor/pre-order-weekday-availability')
+  @UseGuards(JwtGuard)
+  async patchVendorMealPreOrderWeekdayAvailability(
+    @Req() req: Request,
+    @Body(new ValidationPipe({ transform: true, whitelist: true }))
+    body: PatchVendorMealPreOrderWeekdayAvailabilityDto,
+    @Query('storeId') storeId?: string,
+  ) {
+    return this._storeService.updateVendorMealPreOrderWeekdayAvailability(
       req.user as UserModel,
       body,
       storeId,

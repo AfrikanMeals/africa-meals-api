@@ -107,6 +107,42 @@ export class StoreWorkingHoursDto {
   schedule?: StoreWorkingHoursDayDto[];
 }
 
+/** Jour de disponibilité précommande (pas de créneaux horaires). */
+export class MealPreOrderWeekdayDayDto {
+  @ApiProperty({ minimum: 0, maximum: 6, description: '0 = dimanche … 6 = samedi' })
+  @IsInt()
+  @Min(0)
+  @Max(6)
+  dayOfWeek: number;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Si faux, la boutique n’accepte pas de précommandes ce jour-là.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  available?: boolean;
+}
+
+/** Calendrier hebdomadaire des jours acceptant les précommandes. */
+export class MealPreOrderWeekdayAvailabilityDto {
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Si vrai, seuls les jours `available` du schedule sont sélectionnables.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @ApiPropertyOptional({ type: () => [MealPreOrderWeekdayDayDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => MealPreOrderWeekdayDayDto)
+  schedule?: MealPreOrderWeekdayDayDto[];
+}
+
 export class CreateStoreDto {
   @ApiProperty({ example: 'Le Bon Resto' })
   @IsNotEmpty()
@@ -348,6 +384,14 @@ export class PatchVendorWorkingHoursDto {
   @ValidateNested()
   @Type(() => StoreWorkingHoursDto)
   workingHours: StoreWorkingHoursDto;
+}
+
+/** Jours de la semaine acceptant les précommandes (tous statuts sauf INACTIVE). */
+export class PatchVendorMealPreOrderWeekdayAvailabilityDto {
+  @ApiProperty({ type: () => MealPreOrderWeekdayAvailabilityDto })
+  @ValidateNested()
+  @Type(() => MealPreOrderWeekdayAvailabilityDto)
+  mealPreOrderWeekdayAvailability: MealPreOrderWeekdayAvailabilityDto;
 }
 
 /** Ouverture / fermeture manuelle — exception du jour ou mode sans horaires. */

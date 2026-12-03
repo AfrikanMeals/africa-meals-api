@@ -72,6 +72,7 @@ import {
   AdjustVendorCommissionCatalogPricesDto,
   PatchVendorShippingZonesDto,
   PatchVendorWorkingHoursDto,
+  PatchVendorMealPreOrderWeekdayAvailabilityDto,
   PatchVendorTradingOverrideDto,
 } from './dto/store.dto';
 import { DrinkModel } from '@schemas/drink.schema';
@@ -95,6 +96,11 @@ import {
   serializeStoreWorkingHoursForApi,
   storeHasFixedWorkingHours,
 } from './store-working-hours.util';
+import {
+  isMealPreOrderWeekdayAvailable,
+  normalizeMealPreOrderWeekdayAvailability,
+  serializeMealPreOrderWeekdayAvailabilityForApi,
+} from './meal-pre-order-weekday-availability.util';
 import {
   normalizeTradingOverride,
   resolveStoreTradingOpen,
@@ -146,6 +152,9 @@ import { SubscriptionsService } from '@modules/subscriptions/subscriptions.servi
 import { BusinessTypesService } from '@modules/business-types/business-types.service';
 import { DashboardAuditService } from '@modules/dashboard-audit/dashboard-audit.service';
 import { SitemapDispatchService } from '@modules/public-seo/sitemap-dispatch.service';
+import { AuthService } from '@modules/auth/auth.service';
+import { buildImpersonationExchangeUrl } from '@modules/auth/auth-impersonation.util';
+import { resolvePortalAppBaseUrl } from '@common/portal/portal-app-base-url.util';
 import { StoreLaunchNotifierService } from './store-launch-notifier.service';
 
 /** Config Locator Plus sanitizée depuis un document boutique (ou undefined). */
@@ -622,6 +631,9 @@ export class StoreService {
   @Inject(SitemapDispatchService)
   private readonly _sitemapDispatch: SitemapDispatchService;
 
+  @Inject(AuthService)
+  private readonly _authService: AuthService;
+
   getStoreModel() {
     return this._storeModel;
   }
@@ -892,7 +904,7 @@ export class StoreService {
     const doc = await this._storeModel
       .findById(storeOid)
       .select(
-        'bio profileImage name status email phoneNumber currency region supportsShipping acceptsOrders tradingOverride tradingOverrideUntil acceptsMealPreOrders acceptsPickupPayOnDelivery defaultPickupPayOnPickup mealPreOrderCatalogScope timezone workingHours locatorEmbedSrc locatorEmbedConfig',
+        'bio profileImage name status email phoneNumber currency region supportsShipping acceptsOrders tradingOverride tradingOverrideUntil acceptsMealPreOrders acceptsPickupPayOnDelivery defaultPickupPayOnPickup mealPreOrderCatalogScope mealPreOrderWeekdayAvailability timezone workingHours locatorEmbedSrc locatorEmbedConfig',
       )
       .populate({
         path: 'address',
@@ -965,6 +977,13 @@ export class StoreService {
         o as Record<string, unknown>,
       ),
       mealPreOrderCatalogScope: this._docMealPreOrderCatalogScope(o),
+      // Calendrier jours précommande pour le date picker mobile
+      mealPreOrderWeekdayAvailability:
+        serializeMealPreOrderWeekdayAvailabilityForApi(
+          o['mealPreOrderWeekdayAvailability'] as
+            | Record<string, unknown>
+            | undefined,
+        ),
       timezone: effectiveTimezone,
       workingHours: serializeStoreWorkingHoursForApi(
         o['workingHours'] as Record<string, unknown> | undefined,
@@ -1136,7 +1155,7 @@ export class StoreService {
         select: 'address city country zipCode countryCode location',
       })
       .select(
-        'name bio businessType email phoneNumber currency region status acceptsOrders tradingOverride tradingOverrideUntil canCreateProducts createdAt updatedAt supportsShipping shippingZones vendorManagesDeliveryDrivers deliveryAssignmentMode address profileImage dailyMenuByWeekday owner acceptsMealPreOrders acceptsPickupPayOnDelivery defaultPickupPayOnPickup mealPreOrderCatalogScope partnerBadgeCode timezone workingHours commissionRetrieveStrategy',
+        'name bio businessType email phoneNumber currency region status acceptsOrders tradingOverride tradingOverrideUntil canCreateProducts createdAt updatedAt supportsShipping shippingZones vendorManagesDeliveryDrivers deliveryAssignmentMode address profileImage dailyMenuByWeekday owner acceptsMealPreOrders acceptsPickupPayOnDelivery defaultPickupPayOnPickup mealPreOrderCatalogScope mealPreOrderWeekdayAvailability partnerBadgeCode timezone workingHours commissionRetrieveStrategy',
       )
       .lean()
       .exec();
@@ -1203,6 +1222,13 @@ export class StoreService {
       mealPreOrderCatalogScope: this._docMealPreOrderCatalogScope(
         doc as Record<string, unknown>,
       ),
+      // Exposé pour la page Paramètres « Calendrier précommandes »
+      mealPreOrderWeekdayAvailability:
+        serializeMealPreOrderWeekdayAvailabilityForApi(
+          doc.mealPreOrderWeekdayAvailability as
+            | Record<string, unknown>
+            | undefined,
+        ),
       vendorManagesDeliveryDrivers: !!doc.vendorManagesDeliveryDrivers,
       deliveryAssignmentMode: String(
         doc.deliveryAssignmentMode ?? 'SEMI_AUTO',
@@ -2661,6 +2687,63 @@ export class StoreService {
     return this.findMyStoreSummary(user, targetId);
   }
 
+  /** Jours de la semaine acceptant les précommandes (boutique ACTIVE ou dossier en cours). */
+  async updateVendorMealPreOrderWeekdayAvailability(
+    user: UserModel,
+    args: PatchVendorMealPreOrderWeekdayAvailabilityDto,
+    storeId?: string,
+  ) {
+    const access = await this._storeAccess.resolveStoreAccess(user);
+    const requested = storeId?.trim();
+    let targetId = requested;
+    if (!targetId) {
+      const owned =
+        access.find((a) => a.isOwner)?.storeId ?? access[0]?.storeId;
+      targetId = owned;
+    }
+    if (!targetId) {
+      throw new NotFoundException('store_not_found');
+    }
+    const row = access.find((a) => a.storeId === targetId);
+    if (!row) {
+      throw new ForbiddenException('store_not_found');
+    }
+
+    const store = await this._storeModel.findById(targetId).exec();
+    if (!store) {
+      throw new NotFoundException('store_not_found');
+    }
+    if (store.status === StoreStatusEnum.INACTIVE) {
+      throw new ForbiddenException('store_not_editable');
+    }
+
+    // Normalise 7 jours ; enabled false = pas de restriction côté clients.
+    const normalized = normalizeMealPreOrderWeekdayAvailability(
+      args.mealPreOrderWeekdayAvailability,
+    );
+    await this._storeModel.updateOne(
+      { _id: store._id },
+      { $set: { mealPreOrderWeekdayAvailability: normalized } },
+    );
+    await this._storeModel.updateOne(
+      { _id: store._id },
+      {
+        $push: {
+          vendorMessages: {
+            message: 'Calendrier de précommandes enregistré.',
+            from: 'SYSTEM',
+            createdAt: new Date(),
+          },
+        },
+      },
+    );
+    this._wsInboxNotify.notifyUserInboxRefresh(
+      (user._id as { toString(): string }).toString(),
+    );
+    await this._invalidatePublicCatalogCachesForStore(targetId);
+    return this.findMyStoreSummary(user, targetId);
+  }
+
   /**
    * Switch vendeur : horaires → exception jusqu’à minuit local ;
    * sans horaires → état persistant. Ne touche pas le verrou `acceptsOrders`.
@@ -3854,6 +3937,20 @@ export class StoreService {
     if (scheduledAt.getTime() < Date.now() + minLeadMs) {
       throw new BadRequestException('pre_order_scheduled_at_too_soon');
     }
+    // Calendrier jours : refuse un scheduledAt hors jours `available` (timezone boutique).
+    const rawAvail = (doc as Record<string, unknown>)
+      .mealPreOrderWeekdayAvailability as Record<string, unknown> | undefined;
+    const availability =
+      serializeMealPreOrderWeekdayAvailabilityForApi(rawAvail) ??
+      normalizeMealPreOrderWeekdayAvailability(
+        rawAvail as { enabled?: boolean; schedule?: unknown[] } | undefined,
+      );
+    const tz = await this.resolveEffectiveTimezoneForStore(
+      doc as { timezone?: string; region?: string },
+    );
+    if (!isMealPreOrderWeekdayAvailable(availability, scheduledAt, tz)) {
+      throw new BadRequestException('pre_order_weekday_unavailable');
+    }
   }
 
   private async assertDailyMenuStockForCartOnSchedule(
@@ -4018,6 +4115,9 @@ export class StoreService {
     // Checkout immédiat : horaires ou exception du jour. La pré-commande
     // garde son propre contrôle de date (un resto fermé ce soir peut réserver demain).
     const now = new Date();
+    // Fix: hoursOpen doit utiliser le fuseau effectif (région), pas store.timezone
+    // brut (souvent vide → UTC) — aligné menu-meta / UI mobile.
+    const tz = await this.resolveEffectiveTimezoneForStore(store);
     const hours = serializeStoreWorkingHoursForApi(
       (store as { workingHours?: Record<string, unknown> }).workingHours,
     );
@@ -4031,7 +4131,7 @@ export class StoreService {
         store as { tradingOverrideUntil?: Date | null }
       ).tradingOverrideUntil,
       hasFixedHours,
-      hoursOpen: isWithinStoreWorkingHours(hours, now, store.timezone),
+      hoursOpen: isWithinStoreWorkingHours(hours, now, tz),
       now,
     });
     const adminLocked =
@@ -4053,8 +4153,6 @@ export class StoreService {
     if (!cart?.items?.length) {
       throw new NotFoundException('cart_is_empty');
     }
-
-    const tz = await this.resolveEffectiveTimezoneForStore(store);
     if (options?.isPreOrder && options.scheduledAt) {
       await this.assertDailyMenuStockForCartOnSchedule(
         store,
@@ -5643,6 +5741,106 @@ export class StoreService {
   }
 
   /** Supprime une boutique (admin) pour permettre au vendeur de recommencer sa fiche. */
+  /**
+   * Mode support : jeton one-shot pour ouvrir le portail business
+   * en session du propriétaire de la boutique (sans écraser la session admin).
+   */
+  async startVendorStoreImpersonationForAdmin(
+    storeId: string,
+    admin: UserModel,
+  ): Promise<{
+    exchangeUrl: string;
+    storeId: string;
+    storeName: string;
+    ownerFullName: string;
+    expiresInSec: number;
+  }> {
+    await this._assertAdminVendorPermission(admin);
+    if (!Types.ObjectId.isValid(storeId)) {
+      throw new NotFoundException('store_not_found');
+    }
+    const doc = await this._storeModel
+      .findById(storeId)
+      .select('_id name status owner')
+      .exec();
+    if (!doc) {
+      throw new NotFoundException('store_not_found');
+    }
+    // Défaut plan : uniquement boutiques ACTIVE (support ops sur vendeurs live).
+    if (doc.status !== StoreStatusEnum.ACTIVE) {
+      throw new BadRequestException('store_impersonation_requires_active');
+    }
+    const ownerOid = (() => {
+      const o = doc.owner as unknown;
+      if (o && typeof o === 'object' && '_id' in o) {
+        return String((o as { _id: { toString(): string } })._id);
+      }
+      if (
+        o != null &&
+        typeof (o as { toString?: () => string }).toString === 'function'
+      ) {
+        return String(o);
+      }
+      return '';
+    })();
+    if (!ownerOid || !Types.ObjectId.isValid(ownerOid)) {
+      throw new BadRequestException('store_owner_missing');
+    }
+    const owner = await this._userModel
+      .findById(ownerOid)
+      .select('_id type fullName')
+      .lean()
+      .exec();
+    if (!owner) {
+      throw new BadRequestException('store_owner_missing');
+    }
+    if (owner.type !== UserTypeEnum.VENDOR) {
+      throw new BadRequestException('store_owner_not_vendor');
+    }
+
+    const storeName = String(doc.name ?? '').trim() || 'Boutique';
+    const ownerFullName =
+      String(owner.fullName ?? '').trim() || 'Propriétaire';
+    const { token, expiresInSec } =
+      await this._authService.issueImpersonationLinkToken({
+        adminUserId: String(admin._id),
+        ownerUserId: ownerOid,
+        storeId: String(doc._id),
+        storeName,
+        ownerFullName,
+      });
+
+    const portalBase = resolvePortalAppBaseUrl({
+      getEnv: (key) => this._configService.get<string>(key),
+      audience: 'business',
+      localhostFallback: 'http://localhost:3000',
+    });
+    const exchangeUrl = buildImpersonationExchangeUrl(portalBase, token);
+
+    this._dashboardAudit.recordPlatformEvent(admin, {
+      action: 'ADMIN_STORE_IMPERSONATE_START',
+      category: 'vendors',
+      path: `/vendeurs/${storeId}`,
+      storeId: String(doc._id),
+      resource: 'vendor_store',
+      resourceId: String(doc._id),
+      metadata: {
+        storeName,
+        ownerUserId: ownerOid,
+        ownerFullName,
+        expiresInSec,
+      },
+    });
+
+    return {
+      exchangeUrl,
+      storeId: String(doc._id),
+      storeName,
+      ownerFullName,
+      expiresInSec,
+    };
+  }
+
   async deleteVendorStoreForAdmin(storeId: string, admin: UserModel) {
     if (admin.type !== UserTypeEnum.ADMIN) {
       throw new ForbiddenException('admin_only');
