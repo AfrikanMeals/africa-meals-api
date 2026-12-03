@@ -158,7 +158,8 @@ export class StoreModel extends BaseSchema {
 
   /**
    * Jours de la semaine où la boutique accepte des précommandes.
-   * Si `enabled` est false / absent → pas de restriction (fallback horaires côté client).
+   * Si `enabled` est false / absent → pas de restriction hebdo (fallback horaires).
+   * `unavailableDates` (YYYY-MM-DD) : exceptions toujours appliquées.
    * `dayOfWeek` : 0 = dimanche … 6 = samedi.
    */
   @Prop({
@@ -172,6 +173,7 @@ export class StoreModel extends BaseSchema {
           available: { type: Boolean, default: true },
         },
       ],
+      unavailableDates: [{ type: String }],
     },
   })
   mealPreOrderWeekdayAvailability?: {
@@ -180,6 +182,7 @@ export class StoreModel extends BaseSchema {
       dayOfWeek: number;
       available?: boolean;
     }>;
+    unavailableDates?: string[];
   };
 
   /**

@@ -13,10 +13,12 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   MaxLength,
   MinLength,
+  ArrayMaxSize,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -141,6 +143,22 @@ export class MealPreOrderWeekdayAvailabilityDto {
   @ValidateNested({ each: true })
   @Type(() => MealPreOrderWeekdayDayDto)
   schedule?: MealPreOrderWeekdayDayDto[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Dates civiles YYYY-MM-DD indisponibles (exceptions), même si le jour de semaine est Disponible.',
+    example: ['2026-12-25'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(366)
+  @IsString({ each: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    each: true,
+    message: 'unavailableDates must be YYYY-MM-DD',
+  })
+  unavailableDates?: string[];
 }
 
 export class CreateStoreDto {
