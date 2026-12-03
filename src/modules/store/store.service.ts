@@ -5056,19 +5056,13 @@ export class StoreService {
       undefined,
       args,
     );
+    // Admin plateforme : peut activer précommande / pay-on-delivery hors formule
+    // (override support). Les asserts `*_not_in_plan` restent pour le parcours vendeur.
     const wantsPreOrders = this._normalizeMealPreOrdersFlag(
       args.acceptsMealPreOrders,
     );
-    await this._assertMealPreOrdersAllowedForStore(
-      (store._id as { toString(): string }).toString(),
-      wantsPreOrders,
-    );
     const wantsPickupPayOnDelivery = this._normalizePickupPayOnDeliveryFlag(
       args.acceptsPickupPayOnDelivery,
-    );
-    await this._assertPickupPayOnDeliveryAllowedForStore(
-      (store._id as { toString(): string }).toString(),
-      wantsPickupPayOnDelivery,
     );
     // Verrou admin et exception du jour sont indépendants.
     const tradingFields = resolveTradingFieldsForAdminPatch({
