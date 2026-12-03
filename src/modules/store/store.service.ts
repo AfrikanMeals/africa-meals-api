@@ -3938,13 +3938,11 @@ export class StoreService {
       throw new BadRequestException('pre_order_scheduled_at_too_soon');
     }
     // Calendrier jours : refuse un scheduledAt hors jours `available` (timezone boutique).
+    // serialize suffit : undefined / enabled≠true → autorisé (fallback horaires côté client).
     const rawAvail = (doc as Record<string, unknown>)
       .mealPreOrderWeekdayAvailability as Record<string, unknown> | undefined;
     const availability =
-      serializeMealPreOrderWeekdayAvailabilityForApi(rawAvail) ??
-      normalizeMealPreOrderWeekdayAvailability(
-        rawAvail as { enabled?: boolean; schedule?: unknown[] } | undefined,
-      );
+      serializeMealPreOrderWeekdayAvailabilityForApi(rawAvail);
     const tz = await this.resolveEffectiveTimezoneForStore(
       doc as { timezone?: string; region?: string },
     );
